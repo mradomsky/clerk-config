@@ -1,0 +1,178 @@
+/**
+ * Shared helpers: discovering managed files, rendering secret placeholders,
+ * and the guards that stand between a bad file and a broken auth instance.
+ */
+
+import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+
+export const APPS_DIR = "apps";
+
+/** Fields that must never be committed, and must never render empty. */
+const SECRET_FIELD = /(client_secret|private_key|secret_key|api_key|password)$/i;
+
+/**
+ * Every managed instance file: apps/<app>/<env>.json.
+ * A missing prod.json means "no production instance", not "someone forgot" —
+ * placeholder files would make those two indistinguishable.
+ */
+export function managedInstances() {
+  const out = [];
+  for (const app of readdirSync(APPS_DIR)) {
+    for (const env of ["dev", "prod"]) {
+      const path = join(APPS_DIR, app, `${env}.json`);
+      if (existsSync(path)) out.push({ app, env, path });
+    }
+  }
+  return out;
+}
+
+export const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+
+/**
+ * Substitute ${VAR} from the environment.
+ *
+ * Fails closed, deliberately and in three ways. An unresolved or empty
+ * placeholder in a `client_secret` would send `""` to Clerk and wipe working
+ * production OAuth — a silent, total outage for that provider. Every branch
+ * here exists because the alternative is destroying credentials we cannot
+ * recover, so none of them may be softened into a warning.
+ */
+export function render(doc, env = process.env) {
+  const missing = new Set();
+
+  const walk = (node, path) => {
+    if (typeof node === "string") {
+      const rendered = node.replace(/\$\{([A-Z0-9_]+)\}/g, (_, name) => {
+        const value = env[name];
+        if (value === undefined || value === "") {
+          missing.add(`${name} (referenced at ${path})`);
+          return "";
+        }
+        return value;
+      });
+      return rendered;
+    }
+    if (Array.isArray(node)) return node.map((v, i) => walk(v, `${path}[${i}]`));
+    if (node && typeof node === "object") {
+      return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, walk(v, `${path}.${k}`)]));
+    }
+    return node;
+  };
+
+  const result = walk(doc, "$");
+
+  if (missing.size > 0) {
+    throw new Error(`Unresolved placeholders:\n  - ${[...missing].join("\n  - ")}`);
+  }
+
+  // Belt and braces: catch a placeholder that was never ${}-shaped, and any
+  // secret field that ended up empty by some route this function did not model.
+  const leftovers = [];
+  const emptySecrets = [];
+  const audit = (node, path) => {
+    if (typeof node === "string") {
+      if (node.includes("${")) leftovers.push(path);
+      return;
+    }
+    if (Array.isArray(node)) return node.forEach((v, i) => audit(v, `${path}[${i}]`));
+    if (node && typeof node === "object") {
+      for (const [k, v] of Object.entries(node)) {
+        if (SECRET_FIELD.test(k) && v === "" && wasPlaceholder(doc, `${path}.${k}`)) {
+          emptySecrets.push(`${path}.${k}`);
+        }
+        audit(v, `${path}.${k}`);
+      }
+    }
+  };
+  audit(result, "$");
+
+  if (leftovers.length > 0) throw new Error(`Unsubstituted "\${" remains at: ${leftovers.join(", ")}`);
+  if (emptySecrets.length > 0) {
+    throw new Error(`Secret fields rendered empty: ${emptySecrets.join(", ")}`);
+  }
+
+  return result;
+}
+
+/**
+ * Was this path a placeholder in the source? An empty secret is only an error
+ * when the file meant to supply one — development instances legitimately carry
+ * `client_secret: ""`, because they use Clerk's shared OAuth credentials.
+ */
+function wasPlaceholder(source, path) {
+  const parts = path.replace(/^\$\./, "").split(".");
+  let node = source;
+  for (const part of parts) {
+    if (node === undefined || node === null) return false;
+    node = node[part];
+  }
+  return typeof node === "string" && node.includes("${");
+}
+
+/** Strip secret values so a diff can be printed or logged safely. */
+export function redact(doc) {
+  if (Array.isArray(doc)) return doc.map(redact);
+  if (doc && typeof doc === "object") {
+    return Object.fromEntries(
+      Object.entries(doc).map(([k, v]) => [
+        k,
+        SECRET_FIELD.test(k) && typeof v === "string" && v !== "" ? "«redacted»" : redact(v),
+      ])
+    );
+  }
+  return doc;
+}
+
+/**
+ * Refuse to lock the operator out of their own instance.
+ *
+ * `restricted` sign-up admits only users who already exist, hold an invitation,
+ * or are on the allowlist. Applying it to an instance with none of those leaves
+ * no self-service route back in.
+ */
+export function assertNotLockingOut(doc, { userCount, allowlistCount }) {
+  if (doc?.auth_access_control?.sign_up_mode !== "restricted") return;
+  if (userCount > 0 || allowlistCount > 0) return;
+  throw new Error(
+    "Refusing to apply sign_up_mode=restricted: the instance has no users and no " +
+      "allowlist identifiers, so nobody — including you — could sign up afterwards. " +
+      "Add an allowlist identifier first:\n" +
+      "  clerk api /allowlist_identifiers --app <app_id> --instance <env> \\\n" +
+      '    -d \'{"identifier":"you@example.com"}\''
+  );
+}
+
+/**
+ * Invoke the Clerk CLI.
+ *
+ * On Windows `clerk` is a `.cmd` shim, which Node refuses to exec directly, so
+ * it has to go through a shell — and a shell means quoting every argument
+ * ourselves. Request bodies are always passed as `--file` rather than `-d` for
+ * the same reason: JSON through cmd.exe quoting is a bug waiting to happen.
+ * CI is Linux, so this path exists purely so local runs behave identically.
+ */
+const WINDOWS = process.platform === "win32";
+const quote = (args) => (WINDOWS ? args.map((a) => `"${String(a).replace(/"/g, '\\"')}"`) : args);
+
+export function clerkRaw(args, options = {}) {
+  return execFileSync("clerk", quote(args), { shell: WINDOWS, ...options });
+}
+
+/** Run the Clerk CLI and parse its JSON, with the progress preamble stripped. */
+export function clerk(args) {
+  const raw = clerkRaw(args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+  const start = raw.search(/^[[{]/m);
+  if (start === -1) throw new Error(`No JSON in \`clerk ${args.join(" ")}\` output:\n${raw}`);
+  return JSON.parse(raw.slice(start));
+}
+
+/** application_id for an apps/<name>/ directory, resolved from Clerk itself. */
+export function applicationId(appDir) {
+  const apps = clerk(["apps", "list", "--json"]);
+  const rows = Array.isArray(apps) ? apps : apps.data ?? [];
+  const match = rows.find((a) => a.name.toLowerCase() === appDir.toLowerCase());
+  if (!match) throw new Error(`No Clerk application named "${appDir}". Found: ${rows.map((r) => r.name).join(", ")}`);
+  return match.application_id;
+}

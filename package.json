@@ -1,0 +1,14 @@
+{
+  "name": "clerk-config",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "validate": "node scripts/validate.mjs",
+    "plan": "node scripts/apply.mjs --dry-run",
+    "apply": "node scripts/apply.mjs",
+    "drift": "node scripts/drift.mjs"
+  },
+  "devDependencies": {
+    "ajv": "^8.17.1"
+  }
+}

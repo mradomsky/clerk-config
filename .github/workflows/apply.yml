@@ -1,0 +1,50 @@
+name: apply
+
+# Auto-applies on merge. Manual dispatch was considered and rejected: it creates
+# a merged-but-unapplied window, which is precisely the drift this repository
+# exists to eliminate.
+#
+# The deliberate friction is elsewhere — the `clerk` environment can require a
+# reviewer, and scripts/apply.mjs refuses to lock the operator out of an
+# instance that has no users and no allowlist entries.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clerk-apply
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    environment: clerk
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm install -g clerk
+      - name: Plan
+        env:
+          CLERK_PLATFORM_API_KEY: ${{ secrets.CLERK_PLATFORM_API_KEY }}
+          SPACETRADERS_GOOGLE_CLIENT_ID: ${{ secrets.SPACETRADERS_GOOGLE_CLIENT_ID }}
+          SPACETRADERS_GOOGLE_CLIENT_SECRET: ${{ secrets.SPACETRADERS_GOOGLE_CLIENT_SECRET }}
+          STAGEHOPPER_GOOGLE_CLIENT_ID: ${{ secrets.STAGEHOPPER_GOOGLE_CLIENT_ID }}
+          STAGEHOPPER_GOOGLE_CLIENT_SECRET: ${{ secrets.STAGEHOPPER_GOOGLE_CLIENT_SECRET }}
+        run: npm run plan
+      - name: Apply
+        env:
+          CLERK_PLATFORM_API_KEY: ${{ secrets.CLERK_PLATFORM_API_KEY }}
+          SPACETRADERS_GOOGLE_CLIENT_ID: ${{ secrets.SPACETRADERS_GOOGLE_CLIENT_ID }}
+          SPACETRADERS_GOOGLE_CLIENT_SECRET: ${{ secrets.SPACETRADERS_GOOGLE_CLIENT_SECRET }}
+          STAGEHOPPER_GOOGLE_CLIENT_ID: ${{ secrets.STAGEHOPPER_GOOGLE_CLIENT_ID }}
+          STAGEHOPPER_GOOGLE_CLIENT_SECRET: ${{ secrets.STAGEHOPPER_GOOGLE_CLIENT_SECRET }}
+        run: npm run apply

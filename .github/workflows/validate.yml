@@ -1,0 +1,29 @@
+name: validate
+
+# Deliberately holds no Clerk credentials.
+#
+# This repository is public. A Platform API key can delete either Clerk
+# application and every user in it, there is no key scoping, and Clerk offers no
+# OIDC federation to borrow a short-lived token from. A pull request from a fork
+# runs code the author controls, so the only safe posture is a job with nothing
+# worth stealing. Drift — the one thing this cannot see — is caught by a
+# scheduled job on main, where the key already lives.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run validate

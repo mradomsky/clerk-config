@@ -1,0 +1,38 @@
+name: drift
+
+# Notices a dashboard click. Without this the repository quietly becomes fiction
+# while still looking authoritative.
+#
+# Writes nothing, ever. An earlier design had it commit a snapshot of live
+# state, which would mean an unattended job with a production credential pushing
+# Clerk's full config — OAuth client secrets included — into a public
+# repository, correct only while the redaction list stays ahead of every
+# secret-shaped field Clerk adds. Reporting is nearly all the value at none of
+# that risk.
+
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm install -g clerk
+      - env:
+          CLERK_PLATFORM_API_KEY: ${{ secrets.CLERK_PLATFORM_API_KEY }}
+          SPACETRADERS_GOOGLE_CLIENT_ID: ${{ secrets.SPACETRADERS_GOOGLE_CLIENT_ID }}
+          SPACETRADERS_GOOGLE_CLIENT_SECRET: ${{ secrets.SPACETRADERS_GOOGLE_CLIENT_SECRET }}
+          STAGEHOPPER_GOOGLE_CLIENT_ID: ${{ secrets.STAGEHOPPER_GOOGLE_CLIENT_ID }}
+          STAGEHOPPER_GOOGLE_CLIENT_SECRET: ${{ secrets.STAGEHOPPER_GOOGLE_CLIENT_SECRET }}
+        run: npm run drift
