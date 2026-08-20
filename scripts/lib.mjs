@@ -9,6 +9,18 @@ import { execFileSync } from "node:child_process";
 
 export const APPS_DIR = "apps";
 
+/**
+ * Load `.env` if present, so local runs need no shell-specific incantation.
+ *
+ * `export FOO=…` is bash; PowerShell wants `$env:FOO=…` and cmd wants `set`.
+ * A file sidesteps all three, and keeps a secret key out of shell history —
+ * which matters more, because an `sk_` in a scrollback buffer is an `sk_` in a
+ * screenshot. Gitignored. CI sets real environment variables and never has one.
+ */
+if (existsSync(".env")) {
+  process.loadEnvFile(".env");
+}
+
 /** Fields that must never be committed, and must never render empty. */
 const SECRET_FIELD = /(client_secret|private_key|secret_key|api_key|password)$/i;
 
@@ -176,9 +188,12 @@ export function secretKeyFor({ app, env }) {
   if (!key) {
     throw new Error(
       `${name} is not set.\n` +
-        `    Clerk Dashboard → the "${app}" application → ${env} instance → API keys → Secret key (sk_…).\n` +
-        `    Then:  export ${name}='sk_…'   (PowerShell: $env:${name}='sk_…')\n` +
-        "    It is a secret: keep it out of shell history and out of this repository."
+        `    Get it from: Clerk Dashboard → "${app}" → ${env} instance → API keys → Secret key (sk_…).\n` +
+        "    Put it in a .env file at the repository root — gitignored, and the same\n" +
+        "    on every shell, unlike export / $env: / set:\n\n" +
+        `        ${name}=sk_…\n\n` +
+        "    Never commit it, and prefer the file over a shell command: an sk_ in\n" +
+        "    scrollback is an sk_ in the next screenshot."
     );
   }
   if (!key.startsWith("sk_")) {

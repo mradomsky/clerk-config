@@ -46,8 +46,14 @@ To see the real before/after locally:
 
 ```bash
 npm ci
-npm run plan          # renders, guards, and dry-runs against live Clerk
+cp .env.example .env   # then fill in the instance secret keys
+npm run plan           # renders, guards, and dry-runs against live Clerk
 ```
+
+`.env` is gitignored and loaded automatically. Prefer it over exporting in a
+shell: it is identical on PowerShell, cmd and bash — none of which agree on
+syntax — and it keeps an `sk_` out of scrollback, where it would eventually end
+up in a screenshot. CI sets real environment variables and never has a `.env`.
 
 ## Two surfaces, one key per instance
 
