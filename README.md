@@ -85,10 +85,18 @@ when people change, and does not need a public repository's permanence.
 addresses on it are values, treated the same way `infrastructure` treats
 `ADMIN_EMAILS`.
 
-**Secrets.** Production OAuth credentials appear as `${PLACEHOLDER}` and are
-rendered from GitHub Actions secrets at apply time. `scripts/lib.mjs` fails
-closed on an unresolved or empty placeholder, because sending `""` to a
-`client_secret` does not error — it silently destroys working production OAuth.
+**Secrets.** There are **none today** — no committed file contains a
+`${PLACEHOLDER}`, because development instances use Clerk's shared OAuth
+credentials and an absent `client_id` is exactly what that means.
+
+They arrive with the first `prod.json`: a production instance cannot use Clerk's
+shared credentials, so its `connection_oauth_google` will carry
+`${SPACETRADERS_GOOGLE_CLIENT_ID}` and `${..._SECRET}`, rendered from GitHub
+Actions secrets at apply time. `render()` in `scripts/lib.mjs` fails closed on an
+unresolved or empty placeholder, because sending `""` to a `client_secret` does
+not error — it silently destroys working production OAuth. The workflows do not
+reference those secrets yet; wiring up what does not exist would be the same
+mistake as committing empty `prod.json` files.
 
 ## Two things worth knowing before you touch this
 

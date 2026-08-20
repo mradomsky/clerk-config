@@ -173,7 +173,14 @@ const quote = (args) => (WINDOWS ? args.map((a) => `"${String(a).replace(/"/g, '
 export function secretKeyFor({ app, env }) {
   const name = `CLERK_SECRET_KEY_${app.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${env.toUpperCase()}`;
   const key = process.env[name];
-  if (!key) throw new Error(`${name} is not set — no credential for this instance`);
+  if (!key) {
+    throw new Error(
+      `${name} is not set.\n` +
+        `    Clerk Dashboard → the "${app}" application → ${env} instance → API keys → Secret key (sk_…).\n` +
+        `    Then:  export ${name}='sk_…'   (PowerShell: $env:${name}='sk_…')\n` +
+        "    It is a secret: keep it out of shell history and out of this repository."
+    );
+  }
   if (!key.startsWith("sk_")) {
     throw new Error(
       `${name} does not look like an instance secret key (expected sk_…). ` +
