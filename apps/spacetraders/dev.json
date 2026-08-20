@@ -118,7 +118,7 @@
   "organization_settings": {
     "admin_delete_enabled": true,
     "creator_role": "org:admin",
-    "domains_default_role": "",
+    "domains_default_role": "org:member",
     "domains_enabled": false,
     "domains_enrollment_modes": [],
     "enabled": false,

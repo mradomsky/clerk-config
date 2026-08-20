@@ -39,40 +39,44 @@ yet" and "someone forgot" indistinguishable.
 1. Edit the file. Open a pull request.
 2. CI validates it against Clerk's schema — **with no credentials**. See the
    security model for why that matters more than a nicer diff would.
-3. Merge. `apply.yml` runs `clerk config patch` on every managed instance, then
-   reconciles JWT templates.
-
-To see the real before/after locally:
+3. Merge, then apply **from your workstation**:
 
 ```bash
 npm ci
-cp .env.example .env   # then fill in the instance secret keys
-npm run plan           # renders, guards, and dry-runs against live Clerk
+clerk auth login     # once, until the session expires
+npm run plan         # dry run against live Clerk — always first
+npm run apply
+npm run drift        # prove live now matches the repository
 ```
 
-`.env` is gitignored and loaded automatically. Prefer it over exporting in a
-shell: it is identical on PowerShell, cmd and bash — none of which agree on
-syntax — and it keeps an `sk_` out of scrollback, where it would eventually end
-up in a screenshot. CI sets real environment variables and never has a `.env`.
+**Nothing applies from CI, and no Clerk credential is stored anywhere.** That is
+deliberate, not a limitation: the only credential that would let a pipeline do
+this is a reseller-grade Platform API key that can delete an application and
+every user in it. `mradomsky/infrastructure` draws the same line around
+`bootstrap/`, and for the same reason — something that can revoke your ability
+to log in should require you to be logged in.
 
-## Two surfaces, one key per instance
+The cost is that merging no longer implies applying. `npm run drift` is how you
+notice, and it is worth running after every merge rather than only on a hunch.
+
+## Two surfaces
 
 Clerk splits along a seam that is not obvious until it bites:
 
 | | Managed by |
 |---|---|
-| Instance settings — sign-up mode, session claims, OAuth providers, lifetimes | `clerk config patch` |
+| Instance settings — sign-up mode, session claims, OAuth providers, lifetimes | `clerk config put` |
 | JWT templates | `scripts/apply.mjs` reconciler |
 
 JWT templates are **not** in the instance config document. They are Backend API
 objects with their own CRUD, so they need their own reconciliation.
 
-Both reach Clerk through **one instance secret key**, named by convention:
-`apps/spacetraders/dev.json` → `CLERK_SECRET_KEY_SPACETRADERS_DEV`. Nothing
-passes `--app` or `--instance`, because resolving those needs a Platform API
-key — account-level, unscoped, and able to delete an application and all its
-users. [docs/security-model.md](docs/security-model.md) has the full reasoning
-and what scoping down costs.
+Both reach Clerk through your `clerk auth login` session. An **instance secret
+key is not sufficient** — this was tried, and on an `sk_` the CLI treats the
+application as unclaimed and exposes a much smaller vocabulary that contains
+none of `auth_access_control`, `session` or the OAuth providers.
+[docs/security-model.md](docs/security-model.md) has the evidence and the two
+credentials that were rejected.
 
 ## What is deliberately not here
 
@@ -106,20 +110,16 @@ mistake as committing empty `prod.json` files.
 
 ## Two things worth knowing before you touch this
 
-**`patch`, not `put` — and the surface is reduced.** `put` needs platform auth,
-which this repository deliberately does not hold. So undeclared fields keep
-whatever they currently hold instead of resetting to defaults, and the drift
-check compares only declared fields to stay honest about that.
+**`put` resets what you do not declare.** That is the point, and it has teeth: a
+document missing `auth_attack_protection` wipes bot protection, user lockout and
+enumeration protection. The committed files therefore carry every section except
+disabled OAuth providers, which reset to "disabled" — a no-op. **Always
+`npm run plan` first.**
 
-The CLI also warns that the secret-key path *"covers fewer settings"*. Which
-settings are outside it is undocumented; the practical test is whether
-`npm run plan` shows a field in its diff. **Anything it will not show cannot be
-managed here** and remains a dashboard click.
-
-The committed files still carry every section they can, because `put` — had it
-been available — is hazardous on this schema: a document missing
-`auth_attack_protection` wipes bot protection, user lockout and enumeration
-protection.
+It has teeth in smaller ways too. The first real `npm run drift` caught
+`organization_settings.domains_default_role` about to be overwritten with `""`
+by a committed file — a field nobody had thought about, heading for an
+unintended change. That is the whole argument for the drift check in one line.
 
 **Pull and put are not symmetric.** Pulled config renders unset fields as `null`
 or `""`, which the write schema rejects. Committed files are normalised: nulls
@@ -129,17 +129,17 @@ what an empty `client_id` means).
 
 ## Current state
 
-**Nothing has been applied yet, and one thing needs verifying first.** Set
-`CLERK_SECRET_KEY_SPACETRADERS_DEV` from the dashboard and run:
+**Nothing has been applied yet.** `npm run drift` currently reports exactly the
+three intended spacetraders changes and a clean stagehopper, which is the
+expected state before a first apply:
 
-```bash
-npm run plan
 ```
-
-If the diff shows `sign_up_mode` and `session.claims`, both are inside the
-secret-key surface and this design holds. If either is missing, that setting is
-outside it and has to stay a dashboard click — say so here rather than leaving a
-file that quietly does nothing.
+✗ spacetraders/dev has drifted — 3 difference(s):
+    $.auth_access_control.allowlist_enabled: false → true
+    $.auth_access_control.sign_up_mode: "public" → "restricted"
+    $.session: null → {"claims":{"scope":"{{user.public_metadata.scope}}"}}
+✓ stagehopper/dev matches
+```
 
 
 - **spacetraders/dev** — declares `sign_up_mode: restricted` with

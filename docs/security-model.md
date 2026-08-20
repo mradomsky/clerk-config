@@ -3,59 +3,79 @@
 How this repository is allowed to touch Clerk, and where it is weaker than its
 AWS sibling.
 
-## The credential, and the one we refused
+## Where this is applied, and why not from CI
 
-`mradomsky/infrastructure` holds **no long-lived AWS credentials**. Every
-workflow authenticates with GitHub OIDC and assumes a role whose trust policy
-names the exact repository and ref allowed to assume it. That is the strongest
-property that repository has, and Clerk offers no OIDC federation, so this
-repository cannot match it. Something long-lived has to sit in Actions.
+**This repository holds no Clerk credential, and neither does its CI.** Applying
+is done from a workstation, by a human with a live `clerk auth login` session.
 
-The question was *which* something, and the answer matters more than it looks.
+That is not a limitation being worked around. `mradomsky/infrastructure` already
+draws the same line for the same reason:
 
-**Rejected: a Platform API key.** It is the obvious choice — one credential,
-reaches every application, and it is what the CLI documentation recommends for
-CI. It is also account-level and **unscoped**, and the surface it unlocks
-includes:
+> `bootstrap/` is applied from a workstation, never from CI, because it manages
+> the OIDC provider and the CI roles themselves — a bad run there could
+> otherwise break its own trust and lock everyone out.
+
+This repository is that class. It configures the authentication system itself; a
+bad apply locks the operator out of their own instances, which is precisely why
+`scripts/apply.mjs` carries a lockout guard. Something that can revoke your
+ability to log in should require you to be logged in.
+
+Clerk's missing OIDC federation forced the question earlier than it would
+otherwise have arisen. The answer would have been the same.
+
+### The credential, and the one we refused
+
+Three credentials could in principle reach Clerk from a pipeline. Two were
+tested and one was refused; the record matters because the obvious choice is the
+wrong one.
+
+**Instance secret key (`sk_`) — tested, insufficient.** Scoped to a single
+instance, cannot enumerate or delete applications: an excellent credential to
+leave in CI. It simply cannot do this job. On an `sk_` the CLI treats the
+application as *unclaimed and keyless* and exposes a different, far smaller
+configuration vocabulary:
+
+```
+Supported: instance, communication, restrictions, organization_settings,
+           protect, oauth_application_settings, instance_settings
+```
+
+`auth_access_control`, `session`, `connection_oauth_google` — everything this
+repository manages — are outside it. Confirmed by pulling the reduced document,
+not inferred from the error.
+
+**Clerk M2M tokens — wrong layer.** They authenticate machines to *your
+application*. They say nothing about your Clerk account and cannot configure an
+instance.
+
+**Platform API key — refused.** It is the documented headless path and it would
+work. It is also the *partner/reseller* surface, for "creating and managing
+Clerk applications, domains, transfers and users **on behalf of end
+customers**". That is why it can:
 
 ```
 DELETE  /platform/applications/{applicationID}    Delete an application
 ```
 
-One secret, in a public repository's CI, able to delete either application and
-every user in it. There is no read-only variant and no per-resource scoping. It
-is additionally gated behind a beta you must request, so it was never freely
-available anyway.
+Account-level, no read-only variant, no per-resource scoping, and gated behind a
+beta request. Holding a reseller-grade credential in a public repository's CI in
+order to change two settings is disproportionate, and no engineering on this side
+makes it proportionate.
 
-**Chosen: one instance secret key per managed instance.** An `sk_` reaches
-exactly the instance it names. It cannot enumerate applications, cannot create
-them, and cannot delete them. A leak costs one instance's configuration and its
-user records — bad, but bounded, recoverable by rotation, and no threat to
-anything else in the account.
-
-That is why nothing here passes `--app` or `--instance`: resolving those
-requires platform auth. Each managed file finds its own key by convention —
-`apps/spacetraders/dev.json` uses `CLERK_SECRET_KEY_SPACETRADERS_DEV` — and the
-key alone determines the target.
+**So: no stored credential at all.** Applying uses a human's `clerk auth login`
+session, which grants the full configuration document, expires on its own, and
+lives in an OS keychain rather than a CI secret store.
 
 ### What that costs
 
-Two things, both accepted deliberately.
+**Merged is no longer the same as applied.** A pull request can land without the
+change reaching Clerk, which is the drift this repository exists to eliminate.
+`npm run drift` is the answer, and now has a second reason to exist beyond
+catching dashboard clicks — run it after merging.
 
-**`config put` is unavailable**; the secret-key path supports `patch` only. So
-fields nobody declares keep whatever they currently hold, rather than resetting
-to defaults. That is weaker as a declarative promise — and a smaller loss than
-it sounds, because `put` on this schema was hazardous anyway: a document missing
-`auth_attack_protection` silently wipes bot protection, user lockout and
-enumeration protection, and a pulled document does not even validate for
-writing. The drift check narrows to declared fields to stay honest about it.
-
-**The secret-key path "covers fewer settings"**, in the CLI's own words. Any
-setting outside that reduced surface cannot be managed here at all and stays a
-dashboard click. Which settings those are is not documented; the practical test
-is whether `npm run plan` shows a field in its diff.
-
-Everything below bounds the consequences further.
+Should Clerk ship scoped platform credentials or OIDC federation, this converts
+back to CI-applied by restoring two workflow files. Nothing in `scripts/` would
+change.
 
 ## The pull-request job holds nothing
 
@@ -64,9 +84,10 @@ workflow runs code they wrote. `infrastructure` already guards against this —
 `plan.yml` refuses forked pull requests, because `terraform plan` executes
 provider code inside a job holding account-wide read credentials.
 
-The same reasoning applies here with a worse key, so the answer is stronger:
-**`validate.yml` has no Clerk credentials at all.** There is nothing to
-exfiltrate, so nothing to guard.
+The same reasoning applies here, and the answer is stronger because there is
+nothing to protect: **`validate.yml` has no Clerk credentials, and neither does
+any other workflow — there are no other workflows.** Nothing to exfiltrate, so
+nothing to guard.
 
 The cost is that a pull request cannot show a real before/after diff. What it
 still catches, offline, against Clerk's own committed schema:
@@ -78,33 +99,44 @@ still catches, offline, against Clerk's own committed schema:
 - a template manifest that disagrees with the files on disk
 
 That is nearly every mistake anyone actually makes. Drift — the one thing it
-cannot see — is caught by `drift.yml` on a schedule, on `main`, where the key
-already lives.
+cannot see — is caught by `npm run drift`, run from a workstation after
+merging.
 
-## Apply is automatic, friction is elsewhere
+## Applying, and the guard that matters most
 
-`apply.yml` runs on merge to `main`. Manual dispatch was considered and
-rejected: it produces a merged-but-unapplied window, which is exactly the drift
-this repository exists to eliminate.
+```bash
+clerk auth login     # once, until the session expires
+npm run plan         # dry run — always first
+npm run apply
+npm run drift        # after merging, to prove live matches the repository
+```
 
-The deliberate friction sits in three other places:
+`npm run plan` is not decoration. `config put --destructive` resets every field
+the committed document does not declare, which on this schema has teeth: a
+document missing `auth_attack_protection` silently wipes bot protection, user
+lockout and enumeration protection. The committed files therefore carry every
+section except disabled OAuth providers, which reset to "disabled" — a no-op.
 
-- the `clerk` GitHub Environment, which can require a reviewer before the job
-  starts;
-- a `concurrency` group, so two applies cannot interleave against one instance;
-- **the lockout guard** in `scripts/apply.mjs`, which refuses
-  `sign_up_mode: restricted` on an instance that has no users *and* no allowlist
-  identifiers. Applying it there would leave nobody — including the operator —
-  able to sign up, with no self-service route back.
+**The lockout guard** in `scripts/apply.mjs` refuses `sign_up_mode: restricted`
+on an instance that has no users *and* no allowlist identifiers. Applying it
+there would leave nobody — including the operator — able to sign up, with no
+self-service route back. It has already fired once in anger, on
+spacetraders/dev, which is the only reason anyone noticed that instance was
+empty.
 
-Actions are pinned to commit SHAs. Tags are mutable, and `apply.yml` holds a key
-that can delete an application, so a hijacked tag would be an application
-takeover.
+The remaining CI workflow, `validate.yml`, pins its actions to commit SHAs.
+Tags are mutable and this repository is public, so an unpinned action is a
+supply-chain hole even in a job that holds nothing.
 
 ## Secrets
 
-No secret is committed. Production OAuth credentials appear as `${PLACEHOLDER}`
-and are rendered from GitHub Actions secrets at apply time.
+No secret is committed, and none exists yet — development instances use Clerk's
+shared OAuth credentials, so no committed file contains a placeholder at all.
+
+They arrive with the first production instance, which cannot use those shared
+credentials. Its `connection_oauth_google` will carry `${...}` placeholders,
+rendered at apply time from a gitignored `.env` on the workstation doing the
+applying — not from a CI secret store, because nothing applies from CI.
 
 `render()` in `scripts/lib.mjs` **fails closed**, in three separate ways: an
 unresolved variable, a leftover `${`, and a secret field that rendered empty when
@@ -113,9 +145,9 @@ silent and destructive — Clerk accepts `"client_secret": ""` without error and
 the provider simply stops working. None of those branches may be softened into a
 warning.
 
-`drift.yml` **writes nothing**. An earlier design had it commit a snapshot of
+`npm run drift` **writes nothing**. An earlier design had it commit a snapshot of
 live configuration so the repository would describe full state. That would put
-an unattended job with a production credential in the business of pushing
+an automated job in the business of pushing
 Clerk's config — OAuth client secrets included — into a public repository,
 correct only for as long as a redaction list stays ahead of every secret-shaped
 field Clerk ever adds. Reporting a difference and failing is nearly all the
@@ -133,14 +165,18 @@ whose claims reference it.
 
 ## Known gaps
 
-- **Instance secret keys are still long-lived.** Scoped to one instance each,
-  which is the point, but Clerk offers nothing shorter-lived. Rotate with
-  `POST /platform/applications/{id}/instances/{env}/rotate_secret_keys` if one
-  is ever exposed.
-- **No approval gate on the keys themselves.** The GitHub Environment gates the
-  job, not the secret. Anyone who can merge to `main` can cause an apply.
+- **Merged is not applied.** Nothing enforces that a merged change reaches
+  Clerk. `npm run drift` detects the gap; only habit closes it. This is the
+  price of holding no credential, and it is the gap most likely to bite.
+- **Applying depends on a human being logged in.** By design — but it means
+  nothing self-heals, and an urgent auth change needs someone at a keyboard with
+  a live session.
 - **Pull requests cannot show a live diff.** Accepted, in exchange for a
   credential-free job on a public repository.
-- **Settings outside the secret-key surface are unmanaged.** They stay dashboard
-  clicks, and the drift job will not notice them changing, because it compares
-  only what this repository declares.
+- **Only declared fields are watched.** The drift check compares what this
+  repository declares, so a setting nobody has written down here can change
+  without anyone noticing.
+- **The apply session is broad.** A `clerk auth login` session can do anything
+  the account can, including delete applications. It is short-lived, keychain-held
+  and human-initiated rather than stored in CI — which is the improvement — but
+  it is not a scoped credential.

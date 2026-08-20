@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Scheduled drift check. Runs on `main`, holds the Platform API key, and
- * **writes nothing** — it reports and fails.
+ * Drift check. **Run from a workstation**, after `clerk auth login`. Writes
+ * nothing, ever — it reports and fails.
  *
  * The point is to notice a dashboard click. Configuration drifts when someone
  * changes a setting where it is convenient rather than where it is reviewed,
@@ -16,7 +16,7 @@
  * difference is nearly all of the value and none of that risk.
  */
 
-import { managedInstances, clerk, readJson, redact, render, secretKeyFor } from "./lib.mjs";
+import { managedInstances, applicationId, clerk, readJson, redact, render } from "./lib.mjs";
 
 let drifted = false;
 
@@ -24,9 +24,9 @@ for (const instance of managedInstances()) {
   const { app, env, path } = instance;
   const label = `${app}/${env}`;
   try {
-    const secretKey = secretKeyFor(instance);
+    const appId = applicationId(app);
     const desired = render(readJson(path));
-    const live = clerk(["config", "pull"], { secretKey });
+    const live = clerk(["config", "pull", "--app", appId, "--instance", env]);
     delete live.config_version;
 
     const differences = diff(redact(desired), redact(live), "$");
@@ -77,4 +77,10 @@ function diff(desired, live, path) {
   return out;
 }
 
-const json = (v) => JSON.stringify(v ?? null);
+// A declaration, not a const arrow: `diff` runs during the loop near the top of
+// this module, before a const down here would be initialised. As a const it
+// threw "Cannot access 'json' before initialization" the first time a real
+// difference was found — which is the one moment this script has to work.
+function json(v) {
+  return JSON.stringify(v ?? null);
+}
