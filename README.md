@@ -39,8 +39,8 @@ yet" and "someone forgot" indistinguishable.
 1. Edit the file. Open a pull request.
 2. CI validates it against Clerk's schema — **with no credentials**. See the
    security model for why that matters more than a nicer diff would.
-3. Merge. `apply.yml` runs `clerk config put --destructive` on every managed
-   instance, then reconciles JWT templates.
+3. Merge. `apply.yml` runs `clerk config patch` on every managed instance, then
+   reconciles JWT templates.
 
 To see the real before/after locally:
 
@@ -49,19 +49,24 @@ npm ci
 npm run plan          # renders, guards, and dry-runs against live Clerk
 ```
 
-## Two surfaces, one credential
+## Two surfaces, one key per instance
 
 Clerk splits along a seam that is not obvious until it bites:
 
-| | Managed by | API |
-|---|---|---|
-| Instance settings — sign-up mode, session claims, OAuth providers, lifetimes | `clerk config put` | Platform |
-| JWT templates | `scripts/apply.mjs` reconciler | Backend |
+| | Managed by |
+|---|---|
+| Instance settings — sign-up mode, session claims, OAuth providers, lifetimes | `clerk config patch` |
+| JWT templates | `scripts/apply.mjs` reconciler |
 
 JWT templates are **not** in the instance config document. They are Backend API
-objects with their own CRUD, so they need their own reconciliation. The saving
-grace is that one `CLERK_PLATFORM_API_KEY` reaches both — the CLI resolves an
-instance's secret key from the application id.
+objects with their own CRUD, so they need their own reconciliation.
+
+Both reach Clerk through **one instance secret key**, named by convention:
+`apps/spacetraders/dev.json` → `CLERK_SECRET_KEY_SPACETRADERS_DEV`. Nothing
+passes `--app` or `--instance`, because resolving those needs a Platform API
+key — account-level, unscoped, and able to delete an application and all its
+users. [docs/security-model.md](docs/security-model.md) has the full reasoning
+and what scoping down costs.
 
 ## What is deliberately not here
 
@@ -87,11 +92,20 @@ closed on an unresolved or empty placeholder, because sending `""` to a
 
 ## Two things worth knowing before you touch this
 
-**`put` resets what you do not declare.** That is the point, and it has teeth: a
-document missing `auth_attack_protection` wipes bot protection, user lockout and
-enumeration protection. The committed files therefore carry every section except
-disabled OAuth providers, which reset to "disabled" — a no-op. If Clerk adds a
-new section, the drift job will flag it before the next apply resets it.
+**`patch`, not `put` — and the surface is reduced.** `put` needs platform auth,
+which this repository deliberately does not hold. So undeclared fields keep
+whatever they currently hold instead of resetting to defaults, and the drift
+check compares only declared fields to stay honest about that.
+
+The CLI also warns that the secret-key path *"covers fewer settings"*. Which
+settings are outside it is undocumented; the practical test is whether
+`npm run plan` shows a field in its diff. **Anything it will not show cannot be
+managed here** and remains a dashboard click.
+
+The committed files still carry every section they can, because `put` — had it
+been available — is hazardous on this schema: a document missing
+`auth_attack_protection` wipes bot protection, user lockout and enumeration
+protection.
 
 **Pull and put are not symmetric.** Pulled config renders unset fields as `null`
 or `""`, which the write schema rejects. Committed files are normalised: nulls
@@ -100,6 +114,19 @@ providers (a development instance uses Clerk's shared OAuth credentials, which i
 what an empty `client_id` means).
 
 ## Current state
+
+**Nothing has been applied yet, and one thing needs verifying first.** Set
+`CLERK_SECRET_KEY_SPACETRADERS_DEV` from the dashboard and run:
+
+```bash
+npm run plan
+```
+
+If the diff shows `sign_up_mode` and `session.claims`, both are inside the
+secret-key surface and this design holds. If either is missing, that setting is
+outside it and has to stay a dashboard click — say so here rather than leaving a
+file that quietly does nothing.
+
 
 - **spacetraders/dev** — declares `sign_up_mode: restricted` with
   `allowlist_enabled`. The instance has **no users**, so apply will refuse until

@@ -3,28 +3,59 @@
 How this repository is allowed to touch Clerk, and where it is weaker than its
 AWS sibling.
 
-## The credential problem, stated plainly
+## The credential, and the one we refused
 
 `mradomsky/infrastructure` holds **no long-lived AWS credentials**. Every
 workflow authenticates with GitHub OIDC and assumes a role whose trust policy
 names the exact repository and ref allowed to assume it. That is the strongest
-property that repository has.
+property that repository has, and Clerk offers no OIDC federation, so this
+repository cannot match it. Something long-lived has to sit in Actions.
 
-**This repository cannot do that.** Clerk offers no OIDC federation, so applying
-configuration requires a stored `CLERK_PLATFORM_API_KEY`. Worse, the key is
-**unscoped** — the Platform API surface it unlocks includes:
+The question was *which* something, and the answer matters more than it looks.
+
+**Rejected: a Platform API key.** It is the obvious choice — one credential,
+reaches every application, and it is what the CLI documentation recommends for
+CI. It is also account-level and **unscoped**, and the surface it unlocks
+includes:
 
 ```
 DELETE  /platform/applications/{applicationID}    Delete an application
 ```
 
-So the secret in this repository's Actions settings can delete either Clerk
-application and every user in it. There is no read-only variant, no per-resource
-scoping, and no short-lived token to prefer instead. That is a real reduction in
-posture relative to the sibling repository, and it is not fixable from here — it
-is fixable only by Clerk shipping scoped keys or OIDC.
+One secret, in a public repository's CI, able to delete either application and
+every user in it. There is no read-only variant and no per-resource scoping. It
+is additionally gated behind a beta you must request, so it was never freely
+available anyway.
 
-Everything below exists to bound the consequences.
+**Chosen: one instance secret key per managed instance.** An `sk_` reaches
+exactly the instance it names. It cannot enumerate applications, cannot create
+them, and cannot delete them. A leak costs one instance's configuration and its
+user records — bad, but bounded, recoverable by rotation, and no threat to
+anything else in the account.
+
+That is why nothing here passes `--app` or `--instance`: resolving those
+requires platform auth. Each managed file finds its own key by convention —
+`apps/spacetraders/dev.json` uses `CLERK_SECRET_KEY_SPACETRADERS_DEV` — and the
+key alone determines the target.
+
+### What that costs
+
+Two things, both accepted deliberately.
+
+**`config put` is unavailable**; the secret-key path supports `patch` only. So
+fields nobody declares keep whatever they currently hold, rather than resetting
+to defaults. That is weaker as a declarative promise — and a smaller loss than
+it sounds, because `put` on this schema was hazardous anyway: a document missing
+`auth_attack_protection` silently wipes bot protection, user lockout and
+enumeration protection, and a pulled document does not even validate for
+writing. The drift check narrows to declared fields to stay honest about it.
+
+**The secret-key path "covers fewer settings"**, in the CLI's own words. Any
+setting outside that reduced surface cannot be managed here at all and stays a
+dashboard click. Which settings those are is not documented; the practical test
+is whether `npm run plan` shows a field in its diff.
+
+Everything below bounds the consequences further.
 
 ## The pull-request job holds nothing
 
@@ -102,9 +133,14 @@ whose claims reference it.
 
 ## Known gaps
 
-- **The Platform API key is unscoped and long-lived.** Bounded, not solved.
-  Rotate it if it is ever exposed; there is no lesser credential to fall back to.
-- **No approval gate on the key itself.** The GitHub Environment gates the job,
-  not the secret. Anyone who can merge to `main` can cause an apply.
+- **Instance secret keys are still long-lived.** Scoped to one instance each,
+  which is the point, but Clerk offers nothing shorter-lived. Rotate with
+  `POST /platform/applications/{id}/instances/{env}/rotate_secret_keys` if one
+  is ever exposed.
+- **No approval gate on the keys themselves.** The GitHub Environment gates the
+  job, not the secret. Anyone who can merge to `main` can cause an apply.
 - **Pull requests cannot show a live diff.** Accepted, in exchange for a
   credential-free job on a public repository.
+- **Settings outside the secret-key surface are unmanaged.** They stay dashboard
+  clicks, and the drift job will not notice them changing, because it compares
+  only what this repository declares.

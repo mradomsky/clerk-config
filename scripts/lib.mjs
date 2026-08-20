@@ -156,23 +156,45 @@ export function assertNotLockingOut(doc, { userCount, allowlistCount }) {
 const WINDOWS = process.platform === "win32";
 const quote = (args) => (WINDOWS ? args.map((a) => `"${String(a).replace(/"/g, '\\"')}"`) : args);
 
-export function clerkRaw(args, options = {}) {
-  return execFileSync("clerk", quote(args), { shell: WINDOWS, ...options });
+/**
+ * The instance secret key for one managed file, from the environment.
+ *
+ * Everything targets an instance through its own `sk_`, never through
+ * `--app`/`--instance` — because resolving those requires a **Platform API
+ * key**, which is account-level, unscoped, gated behind a beta, and able to
+ * delete an application and every user in it. An instance secret key is scoped
+ * to exactly the instance it names and cannot touch anything else, which is a
+ * far better credential to leave sitting in CI.
+ *
+ * The cost is real and must not be forgotten: the CLI warns that the secret-key
+ * path "covers fewer settings" than platform auth. Anything outside that
+ * reduced surface cannot be managed from here.
+ */
+export function secretKeyFor({ app, env }) {
+  const name = `CLERK_SECRET_KEY_${app.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${env.toUpperCase()}`;
+  const key = process.env[name];
+  if (!key) throw new Error(`${name} is not set — no credential for this instance`);
+  if (!key.startsWith("sk_")) {
+    throw new Error(
+      `${name} does not look like an instance secret key (expected sk_…). ` +
+        "A Platform API key (ak_…) is deliberately not used here; see docs/security-model.md."
+    );
+  }
+  return key;
+}
+
+export function clerkRaw(args, { secretKey, ...options } = {}) {
+  return execFileSync("clerk", quote(args), {
+    shell: WINDOWS,
+    ...options,
+    env: { ...process.env, ...(secretKey ? { CLERK_SECRET_KEY: secretKey } : {}) },
+  });
 }
 
 /** Run the Clerk CLI and parse its JSON, with the progress preamble stripped. */
-export function clerk(args) {
-  const raw = clerkRaw(args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+export function clerk(args, options = {}) {
+  const raw = clerkRaw(args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, ...options });
   const start = raw.search(/^[[{]/m);
   if (start === -1) throw new Error(`No JSON in \`clerk ${args.join(" ")}\` output:\n${raw}`);
   return JSON.parse(raw.slice(start));
-}
-
-/** application_id for an apps/<name>/ directory, resolved from Clerk itself. */
-export function applicationId(appDir) {
-  const apps = clerk(["apps", "list", "--json"]);
-  const rows = Array.isArray(apps) ? apps : apps.data ?? [];
-  const match = rows.find((a) => a.name.toLowerCase() === appDir.toLowerCase());
-  if (!match) throw new Error(`No Clerk application named "${appDir}". Found: ${rows.map((r) => r.name).join(", ")}`);
-  return match.application_id;
 }

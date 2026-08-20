@@ -16,16 +16,17 @@
  * difference is nearly all of the value and none of that risk.
  */
 
-import { managedInstances, applicationId, clerk, readJson, redact, render } from "./lib.mjs";
+import { managedInstances, clerk, readJson, redact, render, secretKeyFor } from "./lib.mjs";
 
 let drifted = false;
 
-for (const { app, env, path } of managedInstances()) {
+for (const instance of managedInstances()) {
+  const { app, env, path } = instance;
   const label = `${app}/${env}`;
   try {
-    const appId = applicationId(app);
+    const secretKey = secretKeyFor(instance);
     const desired = render(readJson(path));
-    const live = clerk(["config", "pull", "--app", appId, "--instance", env]);
+    const live = clerk(["config", "pull"], { secretKey });
     delete live.config_version;
 
     const differences = diff(redact(desired), redact(live), "$");
