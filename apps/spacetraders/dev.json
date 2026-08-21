@@ -111,76 +111,53 @@
   "connection_oauth_apple": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "bundle_id": "",
-    "client_id": "",
-    "client_secret": "",
-    "enabled": false,
-    "key_id": "",
-    "team_id": ""
+    "enabled": false
   },
   "connection_oauth_atlassian": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_bitbucket": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_box": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_coinbase": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_discord": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_dropbox": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
-  "connection_oauth_enstall": null,
-  "connection_oauth_expressen": null,
+  "connection_oauth_enstall": {},
+  "connection_oauth_expressen": {},
   "connection_oauth_facebook": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_github": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_gitlab": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_google": {
@@ -192,115 +169,83 @@
   "connection_oauth_hubspot": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_huggingface": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_line": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_linear": {
     "actor": "user",
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_linkedin": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_linkedin_oidc": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_microsoft": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false,
     "show_account_selector_prompt": false
   },
   "connection_oauth_notion": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_slack": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_spotify": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_tiktok": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_twitch": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_twitter": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_vercel": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_x": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connection_oauth_xero": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "client_id": "",
-    "client_secret": "",
     "enabled": false
   },
   "connections_oauth_custom": {},
