@@ -4,7 +4,16 @@ One scope: **`admin`**. Deliberately blunter than spacetraders.
 
 | Scope | Grants |
 |---|---|
-| `admin` | the 9 `/admin/*` routes — festivals, rooms, users, timetable import |
+| `admin` | the 11 scope-gated `/admin/*` routes — festivals, rooms, users, timetable import, test notification |
+
+Counted from the Terraform, not from the design document: 21 routes, 20 behind
+the authorizer, 11 of those additionally scope-gated. The design doc's "9" was
+written before `GET /admin/festivals` existed and counted `main.tf` alone, which
+omits `POST /admin/users/{userId}/test-notification` in `notifications.tf`.
+
+`GET /admin/me` is the one `/admin/*` route deliberately left unscoped. Its only
+job is to tell a signed-in non-admin that they are not an admin, and a gateway
+403 cannot say that — so it is authenticated, and the Lambda reads the claim.
 
 ## Why only one
 

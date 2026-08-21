@@ -124,6 +124,27 @@ function wasPlaceholder(source, path) {
 }
 
 /** Strip secret values so a diff can be printed or logged safely. */
+/**
+ * Key-sorted JSON, for comparing two documents by content.
+ *
+ * `JSON.stringify` preserves insertion order, so comparing a committed file with
+ * a pulled response that happens to order its keys differently reports a change
+ * that does not exist — and, worse, invites "fixing" the file by matching an
+ * order the vendor never promised. The instance-config diff walks paths and is
+ * already immune; the template comparison stringifies, and is not.
+ */
+export function canonical(doc) {
+  if (Array.isArray(doc)) return doc.map(canonical);
+  if (doc && typeof doc === "object") {
+    return Object.fromEntries(
+      Object.keys(doc)
+        .sort()
+        .map((k) => [k, canonical(doc[k])])
+    );
+  }
+  return doc;
+}
+
 export function redact(doc) {
   if (Array.isArray(doc)) return doc.map(redact);
   if (doc && typeof doc === "object") {

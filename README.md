@@ -146,9 +146,19 @@ mistake as committing empty `prod.json` files.
 
 **`put` resets what you do not declare.** That is the point, and it has teeth: a
 document missing `auth_attack_protection` wipes bot protection, user lockout and
-enumeration protection. The committed files therefore carry every section except
-disabled OAuth providers, which reset to "disabled" — a no-op. **Always
-`npm run plan` first.**
+enumeration protection. The committed files therefore carry every section.
+**Always `npm run plan` first.**
+
+That once excluded disabled OAuth providers, on the reasoning that an omitted
+provider resets to "disabled" — a no-op. It is not quite a no-op. Omitting
+`connection_oauth_apple` leaves `authenticatable` resetting to its default
+`true`, which `plan` correctly reports as a RESET on every future run. The
+behaviour is harmless — `authenticatable` means nothing on a provider that is
+off — but a permanent RESET entry costs the thing RESETs exist to buy, since it
+demands the type-the-instance-name confirmation forever. Escalating on
+everything trains the escalation away. Disabled providers are therefore declared
+explicitly, `enabled: false`, and the plan stays quiet enough that a real reset
+is visible.
 
 It has teeth in smaller ways too. The first real `npm run drift` caught
 `organization_settings.domains_default_role` about to be overwritten with `""`
@@ -157,9 +167,10 @@ unintended change. That is the whole argument for the drift check in one line.
 
 **Pull and put are not symmetric.** Pulled config renders unset fields as `null`
 or `""`, which the write schema rejects. Committed files are normalised: nulls
-dropped, disabled providers dropped, and empty credentials removed from enabled
-providers (a development instance uses Clerk's shared OAuth credentials, which is
-what an empty `client_id` means).
+dropped, and empty credentials removed from enabled providers (a development
+instance uses Clerk's shared OAuth credentials, which is what an empty
+`client_id` means). Disabled providers are kept and declared `enabled: false`,
+for the reason above.
 
 ## Current state
 
@@ -182,12 +193,19 @@ expected state before a first apply:
   ```bash
   clerk api /allowlist_identifiers --app <app_id> --instance dev -d '{"identifier":"you@example.com"}'
   ```
-- **stagehopper/dev** — captured as-is. Sign-up is public by design; it is a
-  room-sharing app for friends and a closed instance breaks the product.
-  Apple and Facebook are enabled alongside Google — worth confirming that is
-  intended, since both need real credentials in production.
-- **stagehopper's `apigw` JWT template is not yet captured.** It exists on the
-  development instance, created by hand while building
-  [stagehopper#97](https://github.com/mradomsky/stagehopper/pull/97). Until its
-  definition is committed here, `templates.json` is absent and the prune guard
-  has nothing to protect.
+- **stagehopper/dev** — matches live. Sign-up is public by design; it is a
+  room-sharing app for friends and a closed instance breaks the product. Google
+  is the only OAuth provider: Apple and Facebook were enabled and have been
+  turned off, and phone authentication with them. Both are recorded here as
+  declared-disabled rather than deleted, so the file states the decision instead
+  of merely omitting it.
+- **stagehopper's `apigw` JWT template is now captured** in
+  `apps/stagehopper/jwt-templates/apigw.json`, after being created by hand while
+  building [stagehopper#97](https://github.com/mradomsky/stagehopper/pull/97).
+  `npm run plan` should report it as no change; if it reports *create*, the file
+  and the live instance have diverged and the file is wrong.
+
+  `templates.json` lists it as required. `validate.mjs` rejects a
+  `jwt-templates/` directory with no manifest beside it, so the manifest is the
+  declared inventory rather than an optional guard — the two are cross-checked in
+  both directions, which is what closes the gap an accidental prune lives in.

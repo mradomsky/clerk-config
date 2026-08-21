@@ -17,7 +17,7 @@
 
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { APPS_DIR, clerk, readJson, redact, render } from "./lib.mjs";
+import { APPS_DIR, canonical, clerk, readJson, redact, render } from "./lib.mjs";
 
 let schemaCache = null;
 const schema = () => (schemaCache ??= readJson("schema/instance-config.schema.json"));
@@ -122,8 +122,18 @@ export function planInstance({ app, env, path }, appId) {
   const configVersion = live.config_version ?? null;
   delete live.config_version;
 
+  // `GET /jwt_templates` answers with a bare array, not the `{ data: [...] }`
+  // envelope most list endpoints use. Reading `.data` off it yielded undefined,
+  // so this map was always empty: every declared template reported "create" even
+  // when identical, and the prune loop below — which iterates it — could never
+  // fire. `templates.json` and the type-the-instance-name confirmation were both
+  // unreachable as a result. Same normalisation lib.mjs already does for /apps.
+  const liveTemplateList = clerk(["api", "/jwt_templates", "--app", appId, "--instance", env]) ?? [];
   const liveTemplates = new Map(
-    ((clerk(["api", "/jwt_templates", "--app", appId, "--instance", env]) ?? {}).data ?? []).map((t) => [t.name, t])
+    (Array.isArray(liveTemplateList) ? liveTemplateList : (liveTemplateList.data ?? [])).map((t) => [
+      t.name,
+      t
+    ])
   );
   const { templates, required } = desiredTemplates(app);
 
@@ -131,7 +141,10 @@ export function planInstance({ app, env, path }, appId) {
   for (const [name, template] of templates) {
     const current = liveTemplates.get(name);
     if (!current) templateActions.push({ action: "create", name, template });
-    else if (JSON.stringify(redact(pick(current, template))) !== JSON.stringify(redact(template))) {
+    else if (
+      JSON.stringify(canonical(redact(pick(current, template)))) !==
+      JSON.stringify(canonical(redact(template)))
+    ) {
       templateActions.push({ action: "update", name, template, id: current.id });
     }
   }
