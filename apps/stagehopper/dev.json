@@ -70,20 +70,14 @@
   },
   "auth_phone": {
     "immutable": false,
-    "required_for_sign_up": true,
-    "second_factor_strategies": [
-      "phone_code"
-    ],
-    "sign_in_strategies": [
-      "phone_code"
-    ],
-    "used_for_second_factor": true,
-    "used_for_sign_in": true,
-    "used_for_sign_up": true,
-    "verification_strategies": [
-      "phone_code"
-    ],
-    "verify_at_sign_up": true
+    "required_for_sign_up": false,
+    "second_factor_strategies": [],
+    "sign_in_strategies": [],
+    "used_for_second_factor": false,
+    "used_for_sign_in": false,
+    "used_for_sign_up": false,
+    "verification_strategies": [],
+    "verify_at_sign_up": false
   },
   "auth_username": {
     "allow_extended_special_characters": false,
@@ -119,14 +113,14 @@
     }
   },
   "connection_oauth_apple": {
-    "authenticatable": true,
+    "authenticatable": false,
     "block_email_subaddresses": false,
-    "enabled": true
+    "enabled": false
   },
   "connection_oauth_facebook": {
-    "authenticatable": true,
+    "authenticatable": false,
     "block_email_subaddresses": false,
-    "enabled": true
+    "enabled": false
   },
   "connection_oauth_google": {
     "authenticatable": true,
