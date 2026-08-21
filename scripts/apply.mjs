@@ -21,7 +21,7 @@ import { writeFileSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applicationId, assertNotLockingOut, clerk, clerkRaw, managedInstances } from "./lib.mjs";
-import { declaredChanges, irreversible, isEmpty, planInstance, printPlan } from "./plan.mjs";
+import { completeForPut, declaredChanges, irreversible, isEmpty, planInstance, printPlan } from "./plan.mjs";
 
 const planOnly = process.argv.includes("--dry-run");
 const only = process.argv.find((a) => a.startsWith("--app="))?.split("=")[1];
@@ -134,8 +134,12 @@ for (const plan of pending) {
       assertNotLockingOut(plan.desired, { userCount: (users.data ?? []).length });
     }
 
+    // `--destructive` needs every schema key present or Clerk 400s with
+    // missing_config_keys — see completeForPut's comment in plan.mjs. The
+    // committed file itself (plan.desired) stays sparse; only the payload
+    // actually sent to Clerk gets padded out.
     const renderedPath = join(scratch, `${plan.app}-${plan.env}.json`);
-    writeFileSync(renderedPath, JSON.stringify(plan.desired, null, 2));
+    writeFileSync(renderedPath, JSON.stringify(completeForPut(plan.desired), null, 2));
 
     console.log("  replacing instance config…");
     clerkRaw(

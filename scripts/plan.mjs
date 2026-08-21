@@ -76,6 +76,50 @@ function collectMaterialLeaves(value, path, out) {
   if (!isNoop) out.push({ path, live: value, resetTo: fallback });
 }
 
+/**
+ * The schema's default-shaped value for a property node, or undefined if it
+ * declares no default at all — a secret field like `client_id`/`client_secret`
+ * has no documented default, so it is omitted rather than padded with `""`,
+ * matching what Clerk's own GET already returns for an untouched provider.
+ */
+function schemaDefaultValue(node) {
+  if (!node) return undefined;
+  if ("default" in node) return node.default;
+  if (node.type === "object" && node.properties) {
+    const out = {};
+    for (const [k, propSchema] of Object.entries(node.properties)) {
+      const v = schemaDefaultValue(propSchema);
+      if (v !== undefined) out[k] = v;
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * `config put --destructive` rejects a request body that omits a schema-declared
+ * top-level key entirely (`missing_config_keys`) — it does not treat omission as
+ * "reset this to its default" the way `materialResets` above assumes. Filling
+ * every undeclared top-level key with its schema-default shape right before the
+ * PUT satisfies the API while keeping committed instance files sparse (only real
+ * decisions, the same convention `materialResets`'s no-op filter already
+ * depends on) — `apps/<app>/<env>.json` never needs a stub block for a provider
+ * nobody has touched.
+ *
+ * Discovered when `stagehopper/prod` — declaring only apple, facebook and google
+ * — failed with `missing_config_keys` naming the other ~26 providers plus
+ * `session`, none of which this repository has ever declared for any app.
+ */
+export function completeForPut(desired) {
+  const out = { ...desired };
+  for (const [key, propSchema] of Object.entries(schema().properties)) {
+    if (key in out) continue;
+    const fallback = schemaDefaultValue(propSchema);
+    if (fallback !== undefined) out[key] = fallback;
+  }
+  return out;
+}
+
 /** Differences in fields this repository declares. Ordered live → desired. */
 export function declaredChanges(desired, live, path = "$") {
   const out = [];
