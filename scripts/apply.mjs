@@ -114,9 +114,12 @@ const applied = [];
 
 for (const plan of pending) {
   try {
+    console.log(`\n=== applying ${plan.label} ===`);
+
     // The plan was approved against a specific server state. If live moved while
     // it was on screen — another session, a dashboard tab — the approval no
     // longer describes what would happen.
+    console.log("  checking nothing changed since the plan was shown…");
     const current = clerk(["config", "pull", "--app", plan.appId, "--instance", plan.env]);
     if (plan.configVersion !== null && current.config_version !== plan.configVersion) {
       throw new Error(
@@ -126,23 +129,21 @@ for (const plan of pending) {
     }
 
     if (plan.desired?.auth_access_control?.sign_up_mode === "restricted") {
+      console.log("  checking sign-up would stay reachable (restricted mode)…");
       const users = clerk(["users", "list", "--app", plan.appId, "--instance", plan.env, "--json", "--limit", "1"]);
-      const allowlist = clerk(["api", "/allowlist_identifiers", "--app", plan.appId, "--instance", plan.env]);
-      assertNotLockingOut(plan.desired, {
-        userCount: (users.data ?? []).length,
-        allowlistCount: (allowlist.data ?? allowlist ?? []).length,
-      });
+      assertNotLockingOut(plan.desired, { userCount: (users.data ?? []).length });
     }
 
     const renderedPath = join(scratch, `${plan.app}-${plan.env}.json`);
     writeFileSync(renderedPath, JSON.stringify(plan.desired, null, 2));
 
-    console.log(`\n=== applying ${plan.label} ===`);
+    console.log("  replacing instance config…");
     clerkRaw(
       ["config", "put", "--app", plan.appId, "--instance", plan.env, "--file", renderedPath, "--destructive", "--yes"],
       { stdio: "inherit" }
     );
     applyTemplates(plan);
+    console.log(`  ✓ ${plan.label} applied`);
     applied.push(plan);
   } catch (err) {
     // Stop rather than continue: a failure here is usually an expired session or

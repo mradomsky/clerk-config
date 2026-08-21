@@ -117,6 +117,7 @@ const pick = (live, desired) => Object.fromEntries(Object.keys(desired).map((k) 
  * approved against one state cannot be applied to another.
  */
 export function planInstance({ app, env, path }, appId) {
+  console.error(`\nPlanning ${app}/${env}…`);
   const desired = render(readJson(path));
   const live = clerk(["config", "pull", "--app", appId, "--instance", env]);
   const configVersion = live.config_version ?? null;

@@ -127,7 +127,9 @@ when people change, and does not need a public repository's permanence.
 
 **Allowlist identifiers.** `allowlist_enabled` is configuration; the email
 addresses on it are values, treated the same way `infrastructure` treats
-`ADMIN_EMAILS`.
+`ADMIN_EMAILS`. It only does anything in `public` mode, though — see the
+`restricted`-mode note below before reaching for it as a way to admit someone
+into a restricted instance, because it will not.
 
 **Secrets.** There are **none today** — no committed file contains a
 `${PLACEHOLDER}`, because development instances use Clerk's shared OAuth
@@ -142,7 +144,7 @@ not error — it silently destroys working production OAuth. The workflows do no
 reference those secrets yet; wiring up what does not exist would be the same
 mistake as committing empty `prod.json` files.
 
-## Two things worth knowing before you touch this
+## Things worth knowing before you touch this
 
 **`put` resets what you do not declare.** That is the point, and it has teeth: a
 document missing `auth_attack_protection` wipes bot protection, user lockout and
@@ -172,6 +174,48 @@ instance uses Clerk's shared OAuth credentials, which is what an empty
 `client_id` means). Disabled providers are kept and declared `enabled: false`,
 for the reason above.
 
+**`--destructive` refuses a document missing a whole `connection_oauth_*` key
+— it will not just reset it.** Omitting a *sub-field* of a declared section
+resets that sub-field, no complaint. Omitting an entire top-level provider
+block is different: the API 400s with `missing_config_keys` and applies
+nothing. `spacetraders/dev.json` originally declared only
+`connection_oauth_google`, which worked fine for plain `put` and for `drift`,
+and only surfaced the first time `apply` actually ran `--destructive` against
+it. Every `dev.json` needs **all** `connection_oauth_*` keys present — the
+other 26 as `{ enabled: false, client_id: "", client_secret: "", ... }` using
+whatever shape `clerk config pull` reports as their live default — even for
+an app that only ever configured one provider. `stagehopper/dev.json` is the
+model to copy from for a new app, not `spacetraders/dev.json`'s original
+Google-only version.
+
+**A `shell: true` wrap can leave the CLI guessing whether it's talking to a
+human.** `clerkRaw()` in `scripts/lib.mjs` shells out through an extra
+`cmd.exe` hop on Windows (see the comment above `clerkRaw`), and that hop can
+make the CLI's TTY auto-detection ambiguous. An ambiguous read defaults to
+human mode — a spinner or confirmation prompt waiting on a stdin nothing is
+driving, which looks identical to a hang from the outside; a `config put
+--destructive` sat at "Replacing configuration" for several minutes with no
+error and no progress before this was diagnosed. `clerkRaw` now sets
+`CLERK_MODE=agent` explicitly on every call so the CLI never has to guess.
+
+**The allowlist does not admit anyone under `restricted` mode — only
+`public`.** Clerk's own docs: *"In Invite-only and Waitlist modes, sign-ups
+are already restricted, so the allowlist doesn't apply."* An earlier version
+of `assertNotLockingOut` treated allowlist membership as good enough to flip
+an instance to `restricted`, which is how `spacetraders/dev` nearly got
+applied with zero real users and no way back in — the guard passed, the
+apply "succeeded", and only a post-apply `verify` diff caught that
+`allowlist_enabled` had silently stayed `false` (Clerk 200s a `put`/`patch`
+that tries to enable it outside `public` mode; it just doesn't take). The
+guard now only accepts an existing user count. **Bootstrapping a restricted,
+OAuth-only instance from zero users**: set `sign_up_mode: public`, sign in
+for real through the app once, then apply `restricted` again — at that point
+you're an existing user and stay in permanently, no allowlist or invitation
+involved. `clerk users create` cannot shortcut this on an OAuth-only
+instance either: Backend API user creation needs an identifier the instance
+actually has enabled (email, in this case disabled), and it can't fabricate
+a Google account link without you completing the real OAuth handshake.
+
 ## Current state
 
 **Nothing has been applied yet.** `npm run drift` currently reports exactly the
@@ -187,12 +231,12 @@ expected state before a first apply:
 ```
 
 
-- **spacetraders/dev** — declares `sign_up_mode: restricted` with
-  `allowlist_enabled`. The instance has **no users**, so apply will refuse until
-  an allowlist identifier exists. That guard is deliberate; add yourself first:
-  ```bash
-  clerk api /allowlist_identifiers --app <app_id> --instance dev -d '{"identifier":"you@example.com"}'
-  ```
+- **spacetraders/dev** — declares `sign_up_mode: restricted`, `allowlist_enabled:
+  false` (it cannot be anything else under `restricted` — see above), and Google
+  as the only OAuth provider. Applying `restricted` requires at least one
+  existing user; `apply` refuses otherwise. Bootstrap sequence for an instance
+  with none: apply with `sign_up_mode: public` first, sign in for real, then
+  apply this file.
 - **stagehopper/dev** — matches live. Sign-up is public by design; it is a
   room-sharing app for friends and a closed instance breaks the product. Google
   is the only OAuth provider: Apple and Facebook were enabled and have been

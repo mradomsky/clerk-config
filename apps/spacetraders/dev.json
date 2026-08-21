@@ -1,7 +1,7 @@
 {
   "auth_access_control": {
     "allowlist_blocklist_enforced_on_sign_in": false,
-    "allowlist_enabled": true,
+    "allowlist_enabled": false,
     "block_disposable_email_domains": false,
     "block_email_subaddresses": false,
     "blocklist_enabled": false,
@@ -108,11 +108,145 @@
       "enabled": false
     }
   },
+  "connection_oauth_apple": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_atlassian": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_bitbucket": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_box": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_coinbase": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_discord": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_dropbox": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_enstall": {},
+  "connection_oauth_expressen": {},
+  "connection_oauth_facebook": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_github": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_gitlab": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
   "connection_oauth_google": {
     "authenticatable": true,
     "block_email_subaddresses": true,
     "enabled": true,
     "show_account_selector_prompt": false
+  },
+  "connection_oauth_hubspot": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_huggingface": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_line": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_linear": {
+    "actor": "user",
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_linkedin": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_linkedin_oidc": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_microsoft": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false,
+    "show_account_selector_prompt": false
+  },
+  "connection_oauth_notion": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_slack": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_spotify": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_tiktok": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_twitch": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_twitter": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_vercel": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_x": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
+  },
+  "connection_oauth_xero": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "enabled": false
   },
   "connections_oauth_custom": {},
   "organization_settings": {
@@ -120,7 +254,7 @@
     "creator_role": "org:admin",
     "domains_default_role": "org:member",
     "domains_enabled": false,
-    "domains_enrollment_modes": [],
+    "domains_enrollment_modes": ["manual_invitation"],
     "enabled": false,
     "force_organization_selection": false,
     "initial_role_set_key": "role_set:default",

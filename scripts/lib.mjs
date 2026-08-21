@@ -5,7 +5,7 @@
 
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 
 export const APPS_DIR = "apps";
 
@@ -161,19 +161,27 @@ export function redact(doc) {
 /**
  * Refuse to lock the operator out of their own instance.
  *
- * `restricted` sign-up admits only users who already exist, hold an invitation,
- * or are on the allowlist. Applying it to an instance with none of those leaves
- * no self-service route back in.
+ * `restricted` sign-up admits only users who already exist or hold an
+ * invitation. **Not** the allowlist — per Clerk's own docs, "In Invite-only
+ * and Waitlist modes, sign-ups are already restricted, so the allowlist
+ * doesn't apply." An earlier version of this guard treated allowlist
+ * membership as a valid way in under `restricted`, which is how
+ * spacetraders/dev nearly got locked out with zero users: `apply` accepted
+ * the flip because an allowlist identifier existed, and Clerk silently
+ * refused to turn `allowlist_enabled` on in the same call — no error, just a
+ * config that quietly didn't do what the plan said it would. The only
+ * bootstrap that works once an OAuth-only instance has no users is: briefly
+ * set `sign_up_mode: public`, sign in for real once, then flip back.
  */
-export function assertNotLockingOut(doc, { userCount, allowlistCount }) {
+export function assertNotLockingOut(doc, { userCount }) {
   if (doc?.auth_access_control?.sign_up_mode !== "restricted") return;
-  if (userCount > 0 || allowlistCount > 0) return;
+  if (userCount > 0) return;
   throw new Error(
-    "Refusing to apply sign_up_mode=restricted: the instance has no users and no " +
-      "allowlist identifiers, so nobody — including you — could sign up afterwards. " +
-      "Add an allowlist identifier first:\n" +
-      "  clerk api /allowlist_identifiers --app <app_id> --instance <env> \\\n" +
-      '    -d \'{"identifier":"you@example.com"}\''
+    "Refusing to apply sign_up_mode=restricted: the instance has no users, so " +
+      "nobody — including you — could sign up or sign in afterwards. The " +
+      "allowlist does not help here; it only applies in `public` mode. Set " +
+      "sign_up_mode to public, sign in once for real to create your account, " +
+      "then apply restricted again."
   );
 }
 
@@ -185,12 +193,36 @@ export function assertNotLockingOut(doc, { userCount, allowlistCount }) {
  * ourselves. Request bodies are always passed as `--file` rather than `-d` for
  * the same reason: JSON through cmd.exe quoting is a bug waiting to happen.
  * CI is Linux, so this path exists purely so local runs behave identically.
+ *
+ * The Windows branch uses `execSync` with one pre-quoted command string rather
+ * than `execFileSync(..., { shell: true })` with an args array. The latter is
+ * exactly the shape Node's DEP0190 warns about — passing an args array
+ * alongside `shell: true` used to get quoted for you, silently stopped, and
+ * now just prints a warning on every call instead. `quote()` below already
+ * does that quoting ourselves, so the fix is only ever passing it as a single
+ * string, which has no array left for Node to warn about.
  */
 const WINDOWS = process.platform === "win32";
 const quote = (args) => (WINDOWS ? args.map((a) => `"${String(a).replace(/"/g, '\\"')}"`) : args);
 
 export function clerkRaw(args, options = {}) {
-  return execFileSync("clerk", quote(args), { shell: WINDOWS, ...options });
+  console.error(`  → clerk ${args.join(" ")}`);
+
+  const env = {
+    ...process.env,
+    // The extra cmd.exe hop on Windows can leave the CLI's own TTY
+    // auto-detection ambiguous, and an ambiguous read defaults to human mode —
+    // a spinner or prompt waiting on a stdin nothing is driving, which is
+    // indistinguishable from a hang from the outside. Forcing agent mode
+    // removes the guess.
+    CLERK_MODE: "agent",
+    ...options.env,
+  };
+
+  if (WINDOWS) {
+    return execSync(["clerk", ...quote(args)].join(" "), { ...options, env });
+  }
+  return execFileSync("clerk", args, { ...options, env });
 }
 
 /** Run the Clerk CLI and parse its JSON, with the progress preamble stripped. */
