@@ -1,0 +1,209 @@
+/**
+ * @file Building and rendering a plan, shared by `plan`, `apply` and `drift`.
+ *
+ * One implementation on purpose. If the three commands computed changes
+ * separately they would eventually disagree about what is at risk, and the one
+ * that under-reported would be the one somebody trusted.
+ *
+ * A plan has three parts, and the second is the one nothing in this repository
+ * used to see:
+ *
+ *   changes  — a field this repository declares differs from live
+ *   resets   — live holds a field this repository does NOT declare, so
+ *              `put --destructive` will reset it. Invisible to a declared-field
+ *              diff, which is exactly what `drift` used to be.
+ *   templates — JWT templates to create, update or delete
+ */
+
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { APPS_DIR, clerk, readJson, redact, render } from "./lib.mjs";
+
+let schemaCache = null;
+const schema = () => (schemaCache ??= readJson("schema/instance-config.schema.json"));
+
+/** The schema's documented default for a dotted config path, or undefined. */
+function schemaDefault(path) {
+  let node = schema();
+  for (const part of path.split(".")) {
+    node = node?.properties?.[part];
+    if (!node) return undefined;
+  }
+  return node.default;
+}
+
+/**
+ * Fields live Clerk holds that this repository does not declare — the blast
+ * radius of `--destructive`.
+ *
+ * Filtered to **material** resets: one whose live value already equals the
+ * schema's documented default changes nothing when reset. Without that filter
+ * every run would list the ~30 disabled OAuth providers the committed documents
+ * deliberately omit, and a wall of noise is read exactly as carefully as no
+ * report at all.
+ *
+ * The filter trusts Clerk's documented defaults, which are not guaranteed to
+ * match what a given instance was created with. It is a good filter, not a
+ * proof. If something real ever hides behind it, report every reset instead and
+ * live with the noise.
+ */
+export function materialResets(desired, live, path = "", out = []) {
+  if (!live || typeof live !== "object" || Array.isArray(live)) return out;
+
+  for (const [key, liveValue] of Object.entries(live)) {
+    if (key === "config_version") continue;
+    const here = path ? `${path}.${key}` : key;
+    const declared = desired?.[key];
+
+    if (declared === undefined) {
+      collectMaterialLeaves(liveValue, here, out);
+    } else if (liveValue && typeof liveValue === "object" && !Array.isArray(liveValue)) {
+      materialResets(declared, liveValue, here, out);
+    }
+  }
+  return out;
+}
+
+function collectMaterialLeaves(value, path, out) {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    for (const [k, v] of Object.entries(value)) collectMaterialLeaves(v, `${path}.${k}`, out);
+    return;
+  }
+  const fallback = schemaDefault(path);
+  const isNoop =
+    value === fallback ||
+    (fallback === undefined && (value === null || value === "" || value === false));
+  if (!isNoop) out.push({ path, live: value, resetTo: fallback });
+}
+
+/** Differences in fields this repository declares. Ordered live → desired. */
+export function declaredChanges(desired, live, path = "$") {
+  const out = [];
+  if (Array.isArray(desired)) {
+    if (JSON.stringify(desired) !== JSON.stringify(live)) out.push({ path, from: live, to: desired });
+    return out;
+  }
+  if (desired && typeof desired === "object") {
+    if (!live || typeof live !== "object") return [{ path, from: live, to: desired }];
+    for (const [k, v] of Object.entries(desired)) out.push(...declaredChanges(v, live[k], `${path}.${k}`));
+    return out;
+  }
+  if (desired !== live) out.push({ path, from: live, to: desired });
+  return out;
+}
+
+/** Desired JWT templates for an app, keyed by name, with the prune manifest. */
+export function desiredTemplates(app) {
+  const dir = join(APPS_DIR, app, "jwt-templates");
+  const manifestPath = join(APPS_DIR, app, "templates.json");
+  const required = new Set(existsSync(manifestPath) ? readJson(manifestPath).required ?? [] : []);
+  const templates = new Map(
+    (existsSync(dir) ? readdirSync(dir) : [])
+      .filter((f) => f.endsWith(".json"))
+      .map((f) => {
+        const t = render(readJson(join(dir, f)));
+        return [t.name, t];
+      })
+  );
+  return { templates, required };
+}
+
+/** Compare only the fields the repository declares; Clerk adds id, timestamps. */
+const pick = (live, desired) => Object.fromEntries(Object.keys(desired).map((k) => [k, live[k]]));
+
+/**
+ * Everything one instance would change, plus the `config_version` observed
+ * while computing it — the token `apply` re-checks before mutating, so a plan
+ * approved against one state cannot be applied to another.
+ */
+export function planInstance({ app, env, path }, appId) {
+  const desired = render(readJson(path));
+  const live = clerk(["config", "pull", "--app", appId, "--instance", env]);
+  const configVersion = live.config_version ?? null;
+  delete live.config_version;
+
+  const liveTemplates = new Map(
+    ((clerk(["api", "/jwt_templates", "--app", appId, "--instance", env]) ?? {}).data ?? []).map((t) => [t.name, t])
+  );
+  const { templates, required } = desiredTemplates(app);
+
+  const templateActions = [];
+  for (const [name, template] of templates) {
+    const current = liveTemplates.get(name);
+    if (!current) templateActions.push({ action: "create", name, template });
+    else if (JSON.stringify(redact(pick(current, template))) !== JSON.stringify(redact(template))) {
+      templateActions.push({ action: "update", name, template, id: current.id });
+    }
+  }
+  for (const [name, current] of liveTemplates) {
+    if (templates.has(name)) continue;
+    if (required.has(name)) {
+      templateActions.push({ action: "keep", name, reason: "still listed in templates.json" });
+      continue;
+    }
+    templateActions.push({ action: "delete", name, id: current.id });
+  }
+
+  return {
+    app,
+    env,
+    label: `${app}/${env}`,
+    appId,
+    desired,
+    configVersion,
+    changes: declaredChanges(redact(desired), redact(live)),
+    resets: materialResets(desired, live),
+    templates: templateActions,
+  };
+}
+
+export const isEmpty = (plan) =>
+  plan.changes.length === 0 &&
+  plan.resets.length === 0 &&
+  plan.templates.every((t) => t.action === "keep");
+
+const show = (v) => JSON.stringify(v ?? null);
+
+/** Print one instance's plan. Returns true if anything would change. */
+export function printPlan(plan) {
+  if (isEmpty(plan)) {
+    console.log(`\n${plan.label}: already in sync`);
+    return false;
+  }
+
+  console.log(`\n=== ${plan.label} ===`);
+
+  if (plan.changes.length > 0) {
+    console.log(`\n  Changes (${plan.changes.length}):`);
+    for (const c of plan.changes) console.log(`    ~ ${c.path}: ${show(c.from)} → ${show(c.to)}`);
+  }
+
+  if (plan.resets.length > 0) {
+    console.log(`\n  RESETS (${plan.resets.length}) — live values this repository does not declare.`);
+    console.log("  `put --destructive` will set each back to its default:");
+    for (const r of plan.resets) console.log(`    ! ${r.path}: ${show(r.live)} → ${show(r.resetTo)}`);
+  }
+
+  const actions = plan.templates.filter((t) => t.action !== "keep");
+  if (actions.length > 0) {
+    console.log(`\n  JWT templates (${actions.length}):`);
+    for (const t of actions) {
+      const mark = { create: "+", update: "~", delete: "-" }[t.action];
+      const note = t.action === "delete" ? "  ← every request using it will 401" : "";
+      console.log(`    ${mark} ${t.name}${note}`);
+    }
+  }
+  for (const t of plan.templates.filter((t) => t.action === "keep")) {
+    console.log(`\n  ! template "${t.name}" has no file but is ${t.reason} — not pruning`);
+  }
+
+  return true;
+}
+
+/** Changes that cannot be undone by re-running with a corrected file. */
+export const irreversible = (plans) => ({
+  resets: plans.flatMap((p) => p.resets.map((r) => ({ label: p.label, ...r }))),
+  deletes: plans.flatMap((p) =>
+    p.templates.filter((t) => t.action === "delete").map((t) => ({ label: p.label, name: t.name }))
+  ),
+});

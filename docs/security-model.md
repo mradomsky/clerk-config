@@ -111,11 +111,30 @@ npm run apply
 npm run drift        # after merging, to prove live matches the repository
 ```
 
-`npm run plan` is not decoration. `config put --destructive` resets every field
-the committed document does not declare, which on this schema has teeth: a
-document missing `auth_attack_protection` silently wipes bot protection, user
-lockout and enumeration protection. The committed files therefore carry every
-section except disabled OAuth providers, which reset to "disabled" — a no-op.
+`config put --destructive` resets every field the committed document does not
+declare, which on this schema has teeth: a document missing
+`auth_attack_protection` silently wipes bot protection, user lockout and
+enumeration protection.
+
+**That blast radius is now computed and shown, not left implicit.** The plan
+lists *resets* — values live holds that the repository does not declare —
+alongside ordinary changes. They are filtered to **material** ones, where live
+differs from the schema's documented default, because an unfiltered list is
+~150 lines of disabled OAuth providers and a wall of noise is read as carefully
+as no report at all. Measured against the current instances: 150 undeclared
+leaves, 0 material. Drop `organization_settings` and `auth_attack_protection`
+from a document and it reports 11, including
+`max_allowed_memberships 5 → 0`.
+
+Applying then requires **typing the instance label** whenever the plan contains
+a reset or a template deletion — the two outcomes re-running with a corrected
+file cannot undo. Ordinary changes take `y/N`. Escalating on everything would
+train the escalation away.
+
+There is **no `--yes`**, and a non-interactive stdin refuses rather than
+proceeding. Previously every underlying call carried `--yes`, which suppressed
+Clerk's own confirmation: `put --destructive` fired with no human gate at all.
+The prompts here replace that flag rather than sitting in front of it.
 
 **The lockout guard** in `scripts/apply.mjs` refuses `sign_up_mode: restricted`
 on an instance that has no users *and* no allowlist identifiers. Applying it

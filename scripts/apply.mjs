@@ -1,138 +1,214 @@
 #!/usr/bin/env node
 /**
- * Apply committed configuration to Clerk. **Run from a workstation**, after
- * `clerk auth login` — never from CI. See docs/security-model.md for why: the
- * only credential that would let CI do this is a reseller-grade Platform API
- * key that can delete an application and every user in it, which is wildly
- * disproportionate to changing two settings.
+ * Plan, review, confirm, apply. **Run from a workstation**, after
+ * `clerk auth login` — never from CI. See docs/security-model.md.
  *
- * Order matters: instance config first, JWT templates second. A template can
- * reference claims the instance config establishes, never the reverse.
+ * Two phases, deliberately. Every instance is planned and shown before anything
+ * is written, so approving one instance never means consenting blind to what a
+ * later one will do.
  *
- * Pass --dry-run to render, guard and diff without mutating anything. Always
- * do that first — `put --destructive` is not a verb to run hopefully.
+ * There is **no `--yes`**. An escape hatch would exist only for the CI path this
+ * repository deliberately does not have, and it is what you would reach for in a
+ * hurry — which is precisely when the prompt is earning its keep. `--yes` on the
+ * underlying CLI calls is how `put --destructive` came to fire unattended in the
+ * first place; the prompts here replace it rather than sitting in front of it.
+ *
+ * `npm run plan` runs the same planning code with no prompts and no writes.
  */
 
-import { readdirSync, existsSync, writeFileSync, mkdtempSync } from "node:fs";
+import { createInterface } from "node:readline/promises";
+import { writeFileSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import {
-  APPS_DIR,
-  applicationId,
-  assertNotLockingOut,
-  clerk,
-  clerkRaw,
-  managedInstances,
-  readJson,
-  redact,
-  render,
-} from "./lib.mjs";
+import { applicationId, assertNotLockingOut, clerk, clerkRaw, managedInstances } from "./lib.mjs";
+import { declaredChanges, irreversible, isEmpty, planInstance, printPlan } from "./plan.mjs";
 
-const dryRun = process.argv.includes("--dry-run");
+const planOnly = process.argv.includes("--dry-run");
 const only = process.argv.find((a) => a.startsWith("--app="))?.split("=")[1];
 const scratch = mkdtempSync(join(tmpdir(), "clerk-config-"));
 
-let failed = false;
+if (process.argv.includes("--yes")) {
+  console.error(
+    "There is no --yes. Applying requires reading the plan and confirming it.\n" +
+      "See the header of scripts/apply.mjs for why."
+  );
+  process.exit(2);
+}
 
-for (const instance of managedInstances()) {
-  const { app, env, path } = instance;
-  if (only && app !== only) continue;
-  const label = `${app}/${env}`;
+// ---- Phase 1: plan everything ----------------------------------------------
+
+const instances = managedInstances().filter((i) => !only || i.app === only);
+const plans = [];
+
+for (const instance of instances) {
   try {
-    const appId = applicationId(app);
-    const rendered = render(readJson(path));
+    plans.push(planInstance(instance, applicationId(instance.app)));
+  } catch (err) {
+    console.error(`\n✗ ${instance.app}/${instance.env}: ${err.message}`);
+    console.error("\nNothing has been changed.");
+    process.exit(1);
+  }
+}
 
-    // Lockout guard. Reads live state, so it cannot run in the credential-free
-    // PR job — this is the one check that must happen at apply time.
-    if (rendered?.auth_access_control?.sign_up_mode === "restricted") {
-      const users = clerk(["users", "list", "--app", appId, "--instance", env, "--json", "--limit", "1"]);
-      const allowlist = clerk(["api", "/allowlist_identifiers", "--app", appId, "--instance", env]);
-      assertNotLockingOut(rendered, {
+const pending = plans.filter((p) => !isEmpty(p));
+for (const plan of plans) printPlan(plan);
+
+if (pending.length === 0) {
+  console.log("\nEverything is in sync.");
+  process.exit(0);
+}
+
+if (planOnly) {
+  console.log("\nPlan only — nothing was changed.");
+  process.exit(0);
+}
+
+// ---- Phase 2: confirm -------------------------------------------------------
+
+if (!process.stdin.isTTY || !process.stdout.isTTY) {
+  console.error(
+    "\napply requires an interactive terminal, and nothing has been changed.\n" +
+      "Use `npm run plan` for a non-interactive report."
+  );
+  process.exit(1);
+}
+
+const rl = createInterface({ input: process.stdin, output: process.stdout });
+
+try {
+  const { resets, deletes } = irreversible(pending);
+
+  const summary = pending.map((p) => p.label).join(", ");
+  const proceed = await rl.question(`\nApply to ${summary}? [y/N] `);
+  if (proceed.trim().toLowerCase() !== "y") {
+    console.log("Aborted. Nothing has been changed.");
+    process.exit(0);
+  }
+
+  // Typed confirmation for the two things re-running with a corrected file
+  // cannot undo. Escalating on everything would train the escalation away; the
+  // token is the instance label rather than "yes" so that confirming requires
+  // reading *which* instance is about to be damaged.
+  for (const plan of pending) {
+    const planResets = resets.filter((r) => r.label === plan.label);
+    const planDeletes = deletes.filter((d) => d.label === plan.label);
+    if (planResets.length === 0 && planDeletes.length === 0) continue;
+
+    console.log(`\n${plan.label} has irreversible changes:`);
+    for (const r of planResets) console.log(`    reset  ${r.path}`);
+    for (const d of planDeletes) console.log(`    delete jwt template "${d.name}" — every request using it will 401`);
+
+    const typed = await rl.question(`  Type "${plan.label}" to confirm: `);
+    if (typed.trim() !== plan.label) {
+      console.log("Did not match. Aborted, and nothing has been changed.");
+      process.exit(0);
+    }
+  }
+} finally {
+  rl.close();
+}
+
+// ---- Phase 3: apply ---------------------------------------------------------
+
+const applied = [];
+
+for (const plan of pending) {
+  try {
+    // The plan was approved against a specific server state. If live moved while
+    // it was on screen — another session, a dashboard tab — the approval no
+    // longer describes what would happen.
+    const current = clerk(["config", "pull", "--app", plan.appId, "--instance", plan.env]);
+    if (plan.configVersion !== null && current.config_version !== plan.configVersion) {
+      throw new Error(
+        `configuration changed since the plan was shown (${plan.configVersion} → ${current.config_version}). ` +
+          "Re-run to see the current plan."
+      );
+    }
+
+    if (plan.desired?.auth_access_control?.sign_up_mode === "restricted") {
+      const users = clerk(["users", "list", "--app", plan.appId, "--instance", plan.env, "--json", "--limit", "1"]);
+      const allowlist = clerk(["api", "/allowlist_identifiers", "--app", plan.appId, "--instance", plan.env]);
+      assertNotLockingOut(plan.desired, {
         userCount: (users.data ?? []).length,
         allowlistCount: (allowlist.data ?? allowlist ?? []).length,
       });
     }
 
-    const renderedPath = join(scratch, `${app}-${env}.json`);
-    writeFileSync(renderedPath, JSON.stringify(rendered, null, 2));
+    const renderedPath = join(scratch, `${plan.app}-${plan.env}.json`);
+    writeFileSync(renderedPath, JSON.stringify(plan.desired, null, 2));
 
-    const args = ["config", "put", "--app", appId, "--instance", env, "--file", renderedPath, "--destructive", "--yes"];
-    if (dryRun) args.push("--dry-run");
-
-    console.log(`\n=== ${label} ${dryRun ? "(dry run)" : ""} ===`);
-    clerkRaw(args, { stdio: "inherit" });
-
-    applyTemplates({ app, env, appId, dryRun });
+    console.log(`\n=== applying ${plan.label} ===`);
+    clerkRaw(
+      ["config", "put", "--app", plan.appId, "--instance", plan.env, "--file", renderedPath, "--destructive", "--yes"],
+      { stdio: "inherit" }
+    );
+    applyTemplates(plan);
+    applied.push(plan);
   } catch (err) {
-    failed = true;
-    console.error(`\n✗ ${label}: ${err.message}`);
+    // Stop rather than continue: a failure here is usually an expired session or
+    // a Clerk outage, and pressing on would only produce more half-states.
+    console.error(`\n✗ ${plan.label}: ${err.message}`);
+    reportLedger(applied, plan, pending);
+    process.exit(1);
   }
 }
 
-if (failed) process.exit(1);
-console.log(dryRun ? "\nDry run complete — nothing was changed." : "\nApplied.");
+// ---- Phase 4: verify --------------------------------------------------------
 
-/**
- * JWT templates are Backend API objects, not instance configuration, so they
- * need their own reconciliation: create what is missing, update what differs,
- * and prune what the repository no longer declares.
- *
- * Pruning is guarded. A template an API Gateway authorizer points at is a hard
- * dependency — deleting it does not degrade auth, it stops every request with a
- * 401. So a template still listed in `templates.json` is never pruned even if
- * its file is gone. Removing one is deliberately two pull requests: drop it
- * from `required`, then delete the file.
- */
-function applyTemplates({ app, env, appId, dryRun }) {
-  const dir = join(APPS_DIR, app, "jwt-templates");
-  const manifestPath = join(APPS_DIR, app, "templates.json");
-  if (!existsSync(dir) && !existsSync(manifestPath)) return;
-
-  const required = new Set(existsSync(manifestPath) ? readJson(manifestPath).required ?? [] : []);
-  const desired = new Map(
-    (existsSync(dir) ? readdirSync(dir) : [])
-      .filter((f) => f.endsWith(".json"))
-      .map((f) => {
-        const t = render(readJson(join(dir, f)));
-        return [t.name, t];
-      })
-  );
-
-  const live = clerk(["api", "/jwt_templates", "--app", appId, "--instance", env]);
-  const existing = new Map((live.data ?? live ?? []).map((t) => [t.name, t]));
-
-  for (const [name, template] of desired) {
-    const current = existing.get(name);
-    if (!current) {
-      console.log(`  + jwt template ${name}`);
-      if (!dryRun) run(["api", "/jwt_templates", "--app", appId, "--instance", env, "--file", bodyFile(name, template), "--yes"]);
-    } else if (JSON.stringify(redact(pick(current, template))) !== JSON.stringify(redact(template))) {
-      console.log(`  ~ jwt template ${name}`);
-      if (!dryRun) {
-        run(["api", `/jwt_templates/${current.id}`, "--app", appId, "--instance", env, "-X", "PATCH", "--file", bodyFile(name, template), "--yes"]);
-      }
-    }
-  }
-
-  for (const [name, current] of existing) {
-    if (desired.has(name)) continue;
-    if (required.has(name)) {
-      console.log(`  ! jwt template ${name} has no file but is still listed in templates.json — not pruning`);
-      continue;
-    }
-    console.log(`  - jwt template ${name}`);
-    if (!dryRun) run(["api", `/jwt_templates/${current.id}`, "--app", appId, "--instance", env, "-X", "DELETE", "--yes"]);
+console.log("\nVerifying…");
+let verified = true;
+for (const plan of applied) {
+  const live = clerk(["config", "pull", "--app", plan.appId, "--instance", plan.env]);
+  delete live.config_version;
+  const remaining = declaredChanges(plan.desired, live);
+  if (remaining.length === 0) {
+    console.log(`  ✓ ${plan.label}`);
+  } else {
+    verified = false;
+    console.error(`  ✗ ${plan.label} — ${remaining.length} field(s) did not take:`);
+    for (const c of remaining) console.error(`      ${c.path}`);
   }
 }
 
-/** Write a request body to disk; see clerkRaw for why bodies are never inline. */
+if (!verified) {
+  console.error("\nApplied, but live does not match the repository. Investigate before assuming it worked.");
+  process.exit(1);
+}
+console.log("\nApplied and verified.");
+
+function applyTemplates(plan) {
+  for (const t of plan.templates) {
+    const target = ["--app", plan.appId, "--instance", plan.env];
+    if (t.action === "create") {
+      console.log(`  + jwt template ${t.name}`);
+      clerkRaw(["api", "/jwt_templates", ...target, "--file", bodyFile(t.name, t.template), "--yes"], {
+        stdio: "inherit",
+      });
+    } else if (t.action === "update") {
+      console.log(`  ~ jwt template ${t.name}`);
+      clerkRaw(
+        ["api", `/jwt_templates/${t.id}`, ...target, "-X", "PATCH", "--file", bodyFile(t.name, t.template), "--yes"],
+        { stdio: "inherit" }
+      );
+    } else if (t.action === "delete") {
+      console.log(`  - jwt template ${t.name}`);
+      clerkRaw(["api", `/jwt_templates/${t.id}`, ...target, "-X", "DELETE", "--yes"], { stdio: "inherit" });
+    }
+  }
+}
+
 function bodyFile(name, template) {
   const path = join(scratch, `template-${name}.json`);
   writeFileSync(path, JSON.stringify(template));
   return path;
 }
 
-/** Compare only the fields the repository declares; Clerk adds id, timestamps. */
-const pick = (live, desired) => Object.fromEntries(Object.keys(desired).map((k) => [k, live[k]]));
-
-const run = (args) => clerkRaw(args, { stdio: "inherit" });
+/** What actually landed, so a partial run leaves a readable state, not a trace. */
+function reportLedger(done, failedPlan, all) {
+  const untouched = all.filter((p) => p !== failedPlan && !done.includes(p));
+  console.error("\n--- what happened ---");
+  for (const p of done) console.error(`  applied   ${p.label}`);
+  console.error(`  FAILED    ${failedPlan.label}  (may be partially applied)`);
+  for (const p of untouched) console.error(`  untouched ${p.label}`);
+  console.error("\nRe-run to see the current plan; already-applied instances will show as in sync.");
+}

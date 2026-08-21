@@ -59,6 +59,40 @@ to log in should require you to be logged in.
 The cost is that merging no longer implies applying. `npm run drift` is how you
 notice, and it is worth running after every merge rather than only on a hunch.
 
+### What `npm run apply` does
+
+Plans **every** instance first, shows the whole blast radius, then asks — so
+approving one instance never means consenting blind to what a later one will do.
+
+The plan has three sections, and the second is the one that matters:
+
+| | |
+|---|---|
+| **Changes** | a field this repository declares differs from live |
+| **RESETS** | live holds a value this repository does *not* declare, so `put --destructive` will reset it |
+| **Templates** | JWT templates to create, update or delete |
+
+Then:
+
+- `y/N` for ordinary changes.
+- **Typing the instance label** — `spacetraders/dev`, not `yes` — when the plan
+  contains a reset or a template deletion. Those are the two things re-running
+  with a corrected file cannot undo, and typing the name forces you to read
+  *which* instance you are about to damage. Escalating on everything would just
+  train the escalation away.
+- Re-checks `config_version` immediately before writing, so a plan approved
+  against one server state cannot be applied to another.
+- Verifies afterwards by re-reading live, turning "no error" into evidence.
+- Stops at the first failure and prints a ledger of what landed, because a
+  failure here is usually an expired session and pressing on only makes more
+  half-states.
+
+**There is no `--yes`.** It would exist only for the CI path this repository
+deliberately does not have, and it is what you would reach for in a hurry —
+exactly when the prompt is earning its keep. Passing it exits 2. A non-terminal
+stdin refuses rather than proceeding, so a piped or scripted run cannot slip
+through.
+
 ## Two surfaces
 
 Clerk splits along a seam that is not obvious until it bites:
