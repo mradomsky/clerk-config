@@ -1,0 +1,11 @@
+{
+  "name": "apigw",
+  "claims": {
+    "aud": "stagehopper-api",
+    "scope": "{{user.public_metadata.scope || 'user'}}",
+    "name": "{{user.full_name || ''}}",
+    "email": "{{user.primary_email_address || ''}}"
+  },
+  "lifetime": 60,
+  "allowed_clock_skew": 5
+}

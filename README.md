@@ -186,8 +186,13 @@ expected state before a first apply:
   room-sharing app for friends and a closed instance breaks the product.
   Apple and Facebook are enabled alongside Google — worth confirming that is
   intended, since both need real credentials in production.
-- **stagehopper's `apigw` JWT template is not yet captured.** It exists on the
-  development instance, created by hand while building
-  [stagehopper#97](https://github.com/mradomsky/stagehopper/pull/97). Until its
-  definition is committed here, `templates.json` is absent and the prune guard
-  has nothing to protect.
+- **stagehopper's `apigw` JWT template is now captured** in
+  `apps/stagehopper/jwt-templates/apigw.json`, after being created by hand while
+  building [stagehopper#97](https://github.com/mradomsky/stagehopper/pull/97).
+  `npm run plan` should report it as no change; if it reports *create*, the file
+  and the live instance have diverged and the file is wrong.
+
+  `templates.json` lists it as required. `validate.mjs` rejects a
+  `jwt-templates/` directory with no manifest beside it, so the manifest is the
+  declared inventory rather than an optional guard — the two are cross-checked in
+  both directions, which is what closes the gap an accidental prune lives in.
