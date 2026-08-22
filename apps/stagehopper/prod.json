@@ -136,7 +136,7 @@
     "creator_role": "org:admin",
     "domains_default_role": "",
     "domains_enabled": false,
-    "domains_enrollment_modes": [],
+    "domains_enrollment_modes": ["manual_invitation"],
     "enabled": false,
     "force_organization_selection": false,
     "initial_role_set_key": "role_set:default",
