@@ -59,7 +59,7 @@
     "enabled": true,
     "enforce_hibp_on_sign_in": true,
     "max_length": 0,
-    "min_length": 15,
+    "min_length": 8,
     "min_zxcvbn_strength": 0,
     "require_lowercase": false,
     "require_numbers": false,
