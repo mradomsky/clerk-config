@@ -20,7 +20,7 @@ import { createInterface } from "node:readline/promises";
 import { writeFileSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { applicationId, assertNotLockingOut, clerk, clerkRaw, managedInstances } from "./lib.mjs";
+import { applicationId, assertNotLockingOut, clerk, clerkRaw, managedInstances, redact } from "./lib.mjs";
 import { completeForPut, declaredChanges, irreversible, isEmpty, planInstance, printPlan } from "./plan.mjs";
 
 const planOnly = process.argv.includes("--dry-run");
@@ -165,7 +165,11 @@ let verified = true;
 for (const plan of applied) {
   const live = clerk(["config", "pull", "--app", plan.appId, "--instance", plan.env]);
   delete live.config_version;
-  const remaining = declaredChanges(plan.desired, live);
+  // Unredacted, this always "fails": Clerk never echoes a real secret back, only the
+  // literal string "REDACTED" — comparing that against the value we just sent would flag
+  // every secret field as never having taken, on every apply, forever. planInstance's own
+  // pre-apply diff already redacts both sides for the same reason; this just matches it.
+  const remaining = declaredChanges(redact(plan.desired), redact(live));
   if (remaining.length === 0) {
     console.log(`  ✓ ${plan.label}`);
   } else {
